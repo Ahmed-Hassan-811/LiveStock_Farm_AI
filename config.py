@@ -7,9 +7,6 @@ TRUSTED_DOMAINS = [
     "fao.org",
 ]
 
-GROQ_PRIMARY_MODEL = "llama-3.3-70b-versatile"
-GROQ_FALLBACK_MODEL = "llama-3.1-8b-instant"
-
 PUNJAB_DISTRICTS = [
     "Lahore", "Faisalabad", "Rawalpindi", "Multan", "Gujranwala",
     "Sialkot", "Bahawalpur", "Sargodha", "Sheikhupura", "Rahim Yar Khan",
@@ -41,9 +38,7 @@ TEMP_RULES = {
 TEXT = {
     "en": {
         "app_title": "LiveStock AI — Punjab Cattle Assistant",
-        "safety_banner": "⚠️ Demonstration only; advice not yet expert-reviewed. Do not use for medical diagnosis or prescription.",
         "sidebar_settings": "Farm & Demo Settings",
-        "select_lang": "Language / زبان",
         "select_district": "District (Punjab)",
         "reset_demo": "Reset Sample Demo Data",
         "nav_batch": "1. Cattle Batch & Feed",
@@ -89,12 +84,11 @@ TEXT = {
         "trends_header": "Batch History & Trends",
         "chart_feed": "Feed Given vs. Target (kg DM)",
         "chart_temp": "Inside vs. Outside Temperature (°C)",
+        "demo_note": "Demonstration only; advice not yet expert-reviewed.",
     },
     "ur": {
         "app_title": "لائیو اسٹاک اے آئی — پنجاب مویشی معاون",
-        "safety_banner": "⚠️ صرف مظاہرے (ڈیمو) کے لیے؛ اس مشورے کی ابھی ماہرین نے تصدیق نہیں کی۔ اسے بیماری کی تشخیص یا علاج کے لیے استعمال نہ کریں۔",
         "sidebar_settings": "فارم اور ڈیمو سیٹنگز",
-        "select_lang": "زبان / Language",
         "select_district": "ضلع (پنجاب)",
         "reset_demo": "نمونہ ڈیٹا دوبارہ لوڈ کریں",
         "nav_batch": "1. مویشیوں کا بیچ اور خوراک",
@@ -140,5 +134,6 @@ TEXT = {
         "trends_header": "بیچ کا پرانا ریکارڈ اور رجحانات",
         "chart_feed": "دی گئی خوراک بمقابلہ ہدف (کلوگرام)",
         "chart_temp": "اندرونی بمقابلہ بیرونی درجہ حرارت (°C)",
+        "demo_note": "صرف مظاہرے کے لیے؛ ماہرین سے تصدیق ابھی باقی ہے۔",
     }
 }
