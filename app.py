@@ -31,7 +31,6 @@ if "lang" not in st.session_state:
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
 
-# Inject clean styling & Urdu RTL support when Urdu is active
 rtl_css = """
     .stMarkdown, .stTextInput, .stTextArea, .stSelectbox, .stAlert, p, h1, h2, h3, label {
         direction: rtl;
@@ -42,21 +41,26 @@ rtl_css = """
 
 st.markdown(f"""
 <style>
+    .block-container {{
+        padding-top: 1.5rem;
+        padding-bottom: 2rem;
+    }}
     .safety-box {{
         background-color: #FFF3CD;
         color: #664D03;
-        padding: 12px 16px;
+        padding: 10px 14px;
         border-radius: 8px;
         border-left: 6px solid #FFCA2C;
         font-weight: 600;
-        margin-bottom: 16px;
+        margin-bottom: 14px;
+        font-size: 0.92rem;
     }}
     {rtl_css}
 </style>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 2. SQLITE STORAGE & AUTO-SEEDED DEMO DATA (PRD Section 7)
+# 2. SQLITE STORAGE & AUTO-SEEDED DEMO DATA
 # ---------------------------------------------------------
 DB_PATH = "livestock_demo.db"
 
@@ -98,7 +102,6 @@ def init_db(force_reset=False):
     """)
     conn.commit()
 
-    # Auto-load sample data if empty (handles cloud container restarts)
     cur.execute("SELECT COUNT(*) FROM batches")
     if cur.fetchone()[0] == 0:
         seed_demo_data(conn)
@@ -183,7 +186,7 @@ def search_trusted_sources(query: str, district: str):
 def ask_groq_advisor(user_question: str, context_summary: str, search_results: list, lang: str):
     api_key = get_api_key("GROQ_API_KEY")
     if not api_key:
-        return "⚠️ Missing `GROQ_API_KEY` in `.streamlit/secrets.toml`."
+        return "⚠️ Missing `GROQ_API_KEY` in Streamlit Secrets."
 
     client = Groq(api_key=api_key)
     lang_instruction = (
@@ -217,6 +220,7 @@ VERIFIED TRUSTED SOURCES (UVAS, CUVAS, Punjab Govt, FAO):
         {"role": "user", "content": user_question},
     ]
 
+    last_error = "Unknown error"
     for model_name in [GROQ_PRIMARY_MODEL, GROQ_FALLBACK_MODEL]:
         try:
             completion = client.chat.completions.create(
@@ -268,66 +272,50 @@ with st.sidebar:
 st.title(f"🐂 {t['app_title']}")
 st.markdown(f"<div class='safety-box'>{t['safety_banner']}</div>", unsafe_allow_html=True)
 
-# Load batches from SQLite
 conn = get_conn()
 batches_df = pd.read_sql_query("SELECT * FROM batches ORDER BY id DESC", conn)
 
 # ---------------------------------------------------------
-# 7. MAIN WORKFLOW TABS (MATCHES PRD DEMO FLOW)
+# 7. TOP ROW: BATCH & FEED (LEFT) | DAILY LOG, TEMP & ALERTS (RIGHT)
 # ---------------------------------------------------------
-tab1, tab2, tab3, tab4 = st.tabs([
-    t["nav_batch"],
-    t["nav_log"],
-    t["nav_ai"],
-    t["nav_trends"],
-])
+left_col, right_col = st.columns([1, 1.15], gap="large")
 
-# === TAB 1: CATTLE BATCH & FEED ESTIMATE ===
-with tab1:
-    col_form, col_est = st.columns([1.1, 1])
+with left_col:
+    st.subheader(f"1️⃣ {t['batch_header']}")
+    with st.form("batch_form"):
+        b_name = st.text_input(t["batch_name"], value="Batch B - Cholistani Growing")
+        c1, c2, c3 = st.columns(3)
+        b_count = c1.number_input(t["head_count"], min_value=1, max_value=500, value=10, step=1)
+        b_age = c2.number_input(t["avg_age"], min_value=1, max_value=120, value=12, step=1)
+        b_weight = c3.number_input(t["avg_weight"], min_value=30.0, max_value=1000.0, value=250.0, step=5.0)
+        submitted_batch = st.form_submit_button(t["save_batch"], type="primary")
 
-    with col_form:
-        st.subheader(t["batch_header"])
-        with st.form("batch_form"):
-            b_name = st.text_input(t["batch_name"], value="Batch B - Cholistani Growing")
-            b_count = st.number_input(t["head_count"], min_value=1, max_value=500, value=10, step=1)
-            b_age = st.number_input(t["avg_age"], min_value=1, max_value=120, value=12, step=1)
-            b_weight = st.number_input(t["avg_weight"], min_value=30.0, max_value=1000.0, value=250.0, step=5.0)
-            submitted_batch = st.form_submit_button(t["save_batch"], type="primary")
+        if submitted_batch and b_name.strip():
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO batches (name, district, head_count, avg_age_months, avg_weight_kg, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (b_name.strip(), selected_district, int(b_count), int(b_age), float(b_weight), str(date.today()))
+            )
+            conn.commit()
+            st.success(t["batch_saved"])
+            st.rerun()
 
-            if submitted_batch and b_name.strip():
-                cur = conn.cursor()
-                cur.execute(
-                    "INSERT INTO batches (name, district, head_count, avg_age_months, avg_weight_kg, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (b_name.strip(), selected_district, int(b_count), int(b_age), float(b_weight), str(date.today()))
-                )
-                conn.commit()
-                st.success(t["batch_saved"])
-                st.rerun()
-
-    # Active batch selector for live feed preview
     batches_df = pd.read_sql_query("SELECT * FROM batches ORDER BY id DESC", conn)
-    active_batch = batches_df.iloc[0]
-    dm_est, fresh_est = calculate_feed_estimate(int(active_batch["head_count"]), float(active_batch["avg_weight_kg"]))
-
-    with col_est:
-        st.subheader(t["feed_card_title"])
-        st.info(f"**{active_batch['name']}** ({active_batch['district']} · {active_batch['head_count']} head · {active_batch['avg_weight_kg']} kg avg)")
-        m1, m2 = st.columns(2)
-        m1.metric(t["dm_label"], f"{dm_est} kg")
-        m2.metric(t["fresh_label"], f"{fresh_est} kg")
-        st.caption(t["feed_note"])
-
-# === TAB 2: DAILY LOG & FIXED RULE ALERTS ===
-with tab2:
-    st.subheader(t["log_header"])
-
     batch_options = {f"{row['name']} ({row['district']})": row["id"] for _, row in batches_df.iterrows()}
     selected_batch_label = st.selectbox(t["active_batch"], options=list(batch_options.keys()))
     selected_batch_id = batch_options[selected_batch_label]
     batch_row = batches_df[batches_df["id"] == selected_batch_id].iloc[0]
-    target_dm, _ = calculate_feed_estimate(int(batch_row["head_count"]), float(batch_row["avg_weight_kg"]))
 
+    target_dm, fresh_est = calculate_feed_estimate(int(batch_row["head_count"]), float(batch_row["avg_weight_kg"]))
+
+    st.markdown(f"**{t['feed_card_title']}**")
+    m1, m2 = st.columns(2)
+    m1.metric(t["dm_label"], f"{target_dm} kg")
+    m2.metric(t["fresh_label"], f"{fresh_est} kg")
+    st.caption(t["feed_note"])
+
+with right_col:
+    st.subheader(f"2️⃣ {t['log_header']}")
     with st.form("daily_log_form"):
         c1, c2, c3 = st.columns(3)
         l_date = c1.date_input(t["log_date"], value=date.today())
@@ -352,16 +340,13 @@ with tab2:
             conn.commit()
             st.success(t["log_saved"])
 
-    # Evaluate alerts on the latest entry for this batch
     logs_df = pd.read_sql_query(
         "SELECT * FROM logs WHERE batch_id = ? ORDER BY log_date DESC, id DESC",
         conn,
         params=(int(selected_batch_id),)
     )
 
-    st.divider()
-    st.subheader(t["alerts_title"])
-    latest_alerts = []
+    st.markdown(f"**{t['alerts_title']}**")
     if not logs_df.empty:
         latest = logs_df.iloc[0]
         latest_alerts = evaluate_alerts(
@@ -379,17 +364,17 @@ with tab2:
                 else:
                     st.warning(msg)
 
-# === TAB 3: AREA-SPECIFIC AI ADVISOR ===
-with tab3:
-    st.subheader(t["ai_header"])
+st.divider()
+
+# ---------------------------------------------------------
+# 8. BOTTOM ROW: AREA-SPECIFIC AI CHAT (LEFT) | TRENDS & HISTORY (RIGHT)
+# ---------------------------------------------------------
+chat_col, chart_col = st.columns([1.15, 1], gap="large")
+
+with chat_col:
+    st.subheader(f"3️⃣ {t['ai_header']}")
     st.caption(t["ai_sub"])
 
-    # Build context from selected batch + latest log + active alerts
-    logs_df = pd.read_sql_query(
-        "SELECT * FROM logs WHERE batch_id = ? ORDER BY log_date DESC, id DESC",
-        conn,
-        params=(int(selected_batch_id),)
-    )
     if not logs_df.empty:
         latest = logs_df.iloc[0]
         active_alert_texts = [m for _, m in evaluate_alerts(latest["feed_given_kg"], latest["target_feed_kg"], latest["temp_inside_c"], "en")]
@@ -403,46 +388,48 @@ with tab3:
     else:
         context_summary = f"District: {selected_district}, Punjab. Batch: {batch_row['name']} ({batch_row['head_count']} cattle)."
 
-    # One-click demo button to explain current alert
-    if st.button(f"✨ {t['quick_prompt_btn']}"):
-        prompt_text = (
+    if st.button(f"✨ {t['quick_prompt_btn']}", use_container_width=True):
+        st.session_state.pending_prompt = (
             "میرے حالیہ ریکارڈ اور الرٹ کی وضاحت کریں اور بتائیں کہ آج فارم پر کیا احتیاطی اقدامات کرنے چاہئیں؟"
             if st.session_state.lang == "ur"
             else "Explain my latest log alerts for this district and what preventive steps I should take today."
         )
-        st.session_state.pending_prompt = prompt_text
+
+    # Display chat history inside a scrollable container
+    chat_box = st.container(height=340)
+    with chat_box:
+        for msg in st.session_state.chat_history:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+                if msg.get("sources"):
+                    st.markdown(f"**{t['sources_label']}**")
+                    for s in msg["sources"]:
+                        st.markdown(f"- [{s['title']}]({s['url']})")
 
     user_input = st.chat_input(t["chat_placeholder"])
     if "pending_prompt" in st.session_state:
         user_input = st.session_state.pop("pending_prompt")
 
-    for msg in st.session_state.chat_history:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-            if msg.get("sources"):
-                st.markdown(f"**{t['sources_label']}**")
-                for s in msg["sources"]:
-                    st.markdown(f"- [{s['title']}]({s['url']})")
-
     if user_input:
         st.session_state.chat_history.append({"role": "user", "content": user_input})
-        with st.chat_message("user"):
-            st.markdown(user_input)
+        with chat_box:
+            with st.chat_message("user"):
+                st.markdown(user_input)
 
-        with st.chat_message("assistant"):
-            with st.spinner("Searching UVAS / CUVAS / Punjab Livestock & analyzing..."):
-                results = search_trusted_sources(user_input, selected_district)
-                reply = ask_groq_advisor(user_input, context_summary, results, st.session_state.lang)
-                full_reply = f"{reply}\n\n---\n{t['expert_notice']}"
-                st.markdown(full_reply)
+            with st.chat_message("assistant"):
+                with st.spinner("Searching UVAS / CUVAS / Punjab Livestock & analyzing..."):
+                    results = search_trusted_sources(user_input, selected_district)
+                    reply = ask_groq_advisor(user_input, context_summary, results, st.session_state.lang)
+                    full_reply = f"{reply}\n\n---\n{t['expert_notice']}"
+                    st.markdown(full_reply)
 
-                clean_sources = [{"title": r.get("title", r.get("url")), "url": r.get("url")} for r in results if r.get("url")]
-                if clean_sources:
-                    st.markdown(f"**{t['sources_label']}**")
-                    for s in clean_sources:
-                        st.markdown(f"- [{s['title']}]({s['url']})")
-                else:
-                    st.caption(t["no_sources"])
+                    clean_sources = [{"title": r.get("title", r.get("url")), "url": r.get("url")} for r in results if r.get("url")]
+                    if clean_sources:
+                        st.markdown(f"**{t['sources_label']}**")
+                        for s in clean_sources:
+                            st.markdown(f"- [{s['title']}]({s['url']})")
+                    else:
+                        st.caption(t["no_sources"])
 
         st.session_state.chat_history.append({
             "role": "assistant",
@@ -450,11 +437,10 @@ with tab3:
             "sources": clean_sources,
         })
 
-# === TAB 4: SAVED DATA & SIMPLE CHARTS ===
-with tab4:
-    st.subheader(t["trends_header"])
+with chart_col:
+    st.subheader(f"4️⃣ {t['trends_header']}")
     chart_df = pd.read_sql_query(
-        "SELECT log_date, feed_given_kg, target_feed_kg, temp_inside_c, temp_outside_c, weather, humidity_pct, health_notes FROM logs WHERE batch_id = ? ORDER BY log_date ASC, id ASC",
+        "SELECT log_date, feed_given_kg, target_feed_kg, temp_inside_c, temp_outside_c, weather, health_notes FROM logs WHERE batch_id = ? ORDER BY log_date ASC, id ASC",
         conn,
         params=(int(selected_batch_id),)
     )
@@ -462,17 +448,13 @@ with tab4:
     if chart_df.empty:
         st.info("No logs recorded for this batch yet.")
     else:
-        c_left, c_right = st.columns(2)
-        with c_left:
-            st.markdown(f"**{t['chart_feed']}**")
-            feed_plot = chart_df.set_index("log_date")[["feed_given_kg", "target_feed_kg"]]
-            st.line_chart(feed_plot)
+        st.markdown(f"**{t['chart_feed']}**")
+        st.line_chart(chart_df.set_index("log_date")[["feed_given_kg", "target_feed_kg"]], height=180)
 
-        with c_right:
-            st.markdown(f"**{t['chart_temp']}**")
-            temp_plot = chart_df.set_index("log_date")[["temp_inside_c", "temp_outside_c"]]
-            st.line_chart(temp_plot)
+        st.markdown(f"**{t['chart_temp']}**")
+        st.line_chart(chart_df.set_index("log_date")[["temp_inside_c", "temp_outside_c"]], height=180)
 
-        st.dataframe(chart_df.sort_values(by="log_date", ascending=False), use_container_width=True)
+        with st.expander("View Saved Log Table"):
+            st.dataframe(chart_df.sort_values(by="log_date", ascending=False), use_container_width=True)
 
 conn.close()
